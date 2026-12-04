@@ -32,16 +32,25 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        active = self.active.get()
+        if active is not None:
+            # 已在外层写事务中：并入同一事务，由外层统一提交，避免嵌套连接互锁。
+            db, cache = active
+            if module not in cache:
+                cache[module] = self.read(db, module)
+            yield
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            cache = {module: self.read(db, module)}
+            token = self.active.set((db, cache))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for name, records in cache.items():
+                    db.execute(
+                        "INSERT OR REPLACE INTO modules VALUES (?,?)",
+                        (name, json.dumps(records, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -57,9 +66,13 @@ class Store:
 
     def rows(self, module):
         active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+        if active is not None:
+            # 写事务内按模块缓存同一份记录：跨模块的读写都落在缓存上，
+            # 提交时由 edit 统一回写所有触及的模块。
+            db, cache = active
+            if module not in cache:
+                cache[module] = self.read(db, module)
+            return cache[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

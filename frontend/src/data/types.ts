@@ -18,6 +18,8 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  /** 需要补充备注（如核对单号、凭据）的动作：动作名 → 输入框提示 */
+  actionRemarks?: Record<string, string>
   metrics: string[]
 }
 

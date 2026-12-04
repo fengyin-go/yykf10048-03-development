@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'deadletter'"
+              class="link"
+              type="button"
+              :data-testid="`destination-${row.id}`"
+              @click="destinationRow = row"
+            >
+              去向对照
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -86,6 +95,27 @@
       </form>
     </div>
 
+    <div v-if="remarkRow" class="modal-backdrop" data-testid="remark-modal">
+      <form class="modal" @submit.prevent="submitRemark">
+        <h3>{{ remarkAction }}</h3>
+        <label class="create-field">
+          <span>{{ remarkLabel }}</span>
+          <input v-model="remarkValue" data-testid="remark-input" :placeholder="remarkLabel" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="remarkRow = null">取消</button>
+          <button class="btn primary" data-testid="submit-remark" type="submit">确认执行</button>
+        </div>
+      </form>
+    </div>
+
+    <RedeliveryPanel
+      v-if="destinationRow"
+      :deadletter="destinationRow"
+      @close="destinationRow = null"
+      @changed="reload"
+    />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -104,6 +134,7 @@ import {
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import RedeliveryPanel from '@/views/RedeliveryPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -167,8 +198,35 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  if (meta.actionRemarks?.[action]) {
+    remarkAction.value = action
+    remarkValue.value = ''
+    remarkRow.value = row
+    return
+  }
+  await executeAction(action, row)
+}
+
+const remarkRow = ref<EntryRow | null>(null)
+const remarkAction = ref('')
+const remarkValue = ref('')
+const remarkLabel = computed(
+  () => (remarkAction.value && meta.actionRemarks?.[remarkAction.value]) || '备注',
+)
+const destinationRow = ref<EntryRow | null>(null)
+
+async function submitRemark() {
+  const row = remarkRow.value
+  const action = remarkAction.value
+  remarkRow.value = null
+  if (!row) return
+  await executeAction(action, row, remarkValue.value.trim() || undefined)
+}
+
+async function executeAction(action: string, row: EntryRow, remark?: string) {
+  errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, remark)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
